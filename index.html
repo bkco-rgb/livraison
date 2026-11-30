@@ -3201,9 +3201,13 @@ function renderSettings(sec){
     let raw=$('sync-cfg').value.trim();
     if(!raw){ msg.textContent='Colle d\'abord la configuration Firebase.'; return; }
     try{
+      raw=raw.replace(/[\u201C\u201D\u2033]/g,'"').replace(/[\u2018\u2019]/g,"'");   // guillemets « intelligents » iPhone → droits
       raw=raw.replace(/^[^{]*/,'').replace(/[^}]*$/,'');           // garde l'objet {...}
-      const json=raw.replace(/(\w+)\s*:/g,'"$1":').replace(/'/g,'"').replace(/""(\w+)""\s*:/g,'"$1":').replace(/,\s*}/g,'}');
-      cfg=JSON.parse(json);
+      let parsed=null;
+      try{ parsed=JSON.parse(raw); }                                 // format JSON strict
+      catch(e1){ parsed=(new Function('return ('+raw+');'))(); }     // format JS tel qu'affiché par Firebase
+      cfg={};
+      ['apiKey','authDomain','projectId','storageBucket','messagingSenderId','appId'].forEach(k=>{ if(parsed&&parsed[k]) cfg[k]=String(parsed[k]); });
       if(!cfg.apiKey||!cfg.projectId) throw new Error('apiKey/projectId manquants');
       saveJSON(CFG_KEY,cfg);
     }catch(e){ msg.style.color='var(--danger)'; msg.textContent='Configuration illisible : '+e.message; return; }
