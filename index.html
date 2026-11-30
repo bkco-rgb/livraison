@@ -12,6 +12,7 @@
 <meta name="apple-mobile-web-app-title" content="BK Livraisons">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="icon" type="image/png" href="./icon-192.png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -261,6 +262,32 @@
   .foot-btn{flex:1 1 0;background:#fff;border:1px solid var(--line);color:var(--ink-soft);font-weight:600;font-size:13px;padding:11px 12px;border-radius:10px;display:flex;align-items:center;justify-content:center;gap:7px}
   .foot-btn:active{transform:scale(.97)}
   .foot-btn:disabled{opacity:.45;cursor:not-allowed}
+  .phone-btn{background:var(--ink);color:#fff;position:relative}
+  .phone-btn:disabled{background:#E2E4EA;color:var(--ink-faint)}
+  .sync-state{font-size:11px;font-weight:600;opacity:.8;margin-left:6px}
+  .tag.remote-ok{background:var(--b-tint);color:var(--b-deep)}
+  .tag.remote-abs{background:#FFF1D6;color:var(--a-deep)}
+  .tag.remote-sent{background:#E8EEFB;color:#1A3F8E}
+  .tag.remote-pp{background:var(--c-tint);color:var(--c-deep)}
+  .icon-btn.recap.merci{background:#E7F8EE;border-color:#25D366;color:#0A6E3A}
+  .order.just-delivered{animation:flashOk 1.6s ease-out}
+  @keyframes flashOk{0%{background:#C8F2D9}100%{background:transparent}}
+  /* ---------- Carte ---------- */
+  #carteMap{height:62vh;min-height:380px;border-radius:var(--radius);border:1px solid var(--line);box-shadow:var(--shadow);z-index:1}
+  .carte-head{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .liv-pill{display:flex;align-items:center;gap:8px;background:var(--paper);border:1px solid var(--line);border-radius:999px;padding:7px 12px 7px 8px;font-size:12.5px;cursor:pointer}
+  .liv-pill .dot{width:11px;height:11px;border-radius:50%}
+  .liv-pill b{font-family:var(--font-d)}
+  .liv-pill small{color:var(--ink-faint)}
+  .liv-pill.silent{border-color:var(--danger);background:#FBE7E7}
+  .liv-pill.off{opacity:.55}
+  .carte-alert{display:none;background:#FBE7E7;border:1px solid #F0B4B4;color:#8E1A1A;border-radius:11px;padding:11px 14px;font-size:13px;margin-bottom:12px;font-weight:600}
+  .carte-alert.show{display:block}
+  .sync-bar{display:none;align-items:center;gap:8px;font-size:12px;color:var(--ink-faint);margin:-6px 0 12px;padding:0 2px}
+  .sync-bar.show{display:flex}
+  .sync-bar .d{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+  .sync-bar.off .d{background:var(--ink-faint)}
+  .sync-bar.err .d{background:var(--danger)}
 
   /* ---------- Footer / day reset ---------- */
   .daybar{max-width:920px;margin:20px auto 0;padding:0 16px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
@@ -413,9 +440,11 @@
   <div class="tabs">
     <button class="tab sel" data-tab="liv">Livraisons</button>
     <button class="tab" data-tab="cli">Base clients <span class="tab-count" id="tabCliCount">0</span></button>
+    <button class="tab" data-tab="carte">🗺 Carte <span class="tab-count" id="tabCarteCount" style="display:none">0</span></button>
   </div>
 
   <div id="page-liv">
+  <div class="sync-bar" id="syncBar"><span class="d"></span><span id="syncBarTxt">Livreurs connectés</span></div>
   <!-- ====== Formulaire ====== -->
   <section class="card form-card">
     <div class="form-head">
@@ -592,6 +621,7 @@
     </section>
   </div>
 
+  <div id="page-carte" style="display:none"></div>
   <div id="page-zone" style="display:none"></div>
   <div id="page-settings" style="display:none"></div>
 </main>
@@ -837,7 +867,8 @@ const DEFAULT_MESSAGES = {
   abandoned: "Bonjour {nom}, vous aviez commandé une pochette chez BK Pochette Congo — êtes-vous toujours intéressée ?",
   loyalty: "Bonjour {nom}, merci pour votre fidélité chez BK Pochette Congo ! 🎁",
   recap: "Bonjour {nom}, nous espérons que vous allez bien. Voici le récapitulatif de votre commande chez BK Pochette Congo :\n\n📦 Étiquette : *{code}*\n💰 Prix : *{prix}*\n🚚 Frais de livraison : *{livraison}*\n📞 Livreur : numéro se terminant par *{livreur4}*\n\nVotre commande est enregistrée, la livraison est prévue aujourd'hui. Merci de votre confiance !",
-  recapApology: "\n\nToutes nos excuses pour le léger retard sur cette commande — elle sera bien livrée aujourd'hui."
+  recapApology: "\n\nToutes nos excuses pour le léger retard sur cette commande — elle sera bien livrée aujourd'hui.",
+  merci: "Bonjour {nom}, votre pochette *{code}* vient de vous être livrée 🎉\n\nMerci infiniment pour votre confiance ! Si elle vous plaît, une petite photo ou vidéo avec votre pochette nous ferait très plaisir 📸\n\nÀ très bientôt,\nBK Pochette Congo"
 };
 function loadMessagesFromStorage(){
   try{
@@ -845,10 +876,10 @@ function loadMessagesFromStorage(){
     if(raw){
       const p=JSON.parse(raw);
       return { abandoned:p.abandoned||DEFAULT_MESSAGES.abandoned, loyalty:p.loyalty||DEFAULT_MESSAGES.loyalty,
-        recap:p.recap||DEFAULT_MESSAGES.recap, recapApology:p.recapApology||DEFAULT_MESSAGES.recapApology };
+        recap:p.recap||DEFAULT_MESSAGES.recap, recapApology:p.recapApology||DEFAULT_MESSAGES.recapApology, merci:p.merci||DEFAULT_MESSAGES.merci };
     }
   }catch(e){}
-  return { abandoned:DEFAULT_MESSAGES.abandoned, loyalty:DEFAULT_MESSAGES.loyalty, recap:DEFAULT_MESSAGES.recap, recapApology:DEFAULT_MESSAGES.recapApology };
+  return { abandoned:DEFAULT_MESSAGES.abandoned, loyalty:DEFAULT_MESSAGES.loyalty, recap:DEFAULT_MESSAGES.recap, recapApology:DEFAULT_MESSAGES.recapApology, merci:DEFAULT_MESSAGES.merci };
 }
 function saveMessagesToStorage(){
   try{ localStorage.setItem(MESSAGES_KEY, JSON.stringify(MESSAGES)); }catch(e){}
@@ -1567,6 +1598,7 @@ function zoneCardHTML(z){
           <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 00-8.5 15.3L2 22l4.8-1.5A10 10 0 1012 2zm5.3 14.1c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.3-.7-2.8-1.1-4.5-3.9-4.7-4.1-.1-.2-1-1.4-1-2.6 0-1.2.6-1.8.9-2.1.2-.2.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.3 0 .5l-.4.6c-.2.2-.3.3-.1.6.2.3.8 1.3 1.7 2.1 1.2 1 2.1 1.4 2.4 1.5.2.1.4.1.5-.1l.7-.9c.2-.2.3-.2.6-.1l1.9.9c.3.1.5.2.5.3.1.2.1.6 0 1z"/></svg>
           Envoyer au livreur ${z}
         </button>
+        <button class="wa-btn phone-btn" data-sendphone="${z}" ${orders.length?'':'disabled'}>📱 Envoyer au téléphone du livreur ${z}<span class="sync-state" id="syncState-${z}"></span></button>
         <button class="foot-btn" data-copy="${z}" ${orders.length?'':'disabled'}>Copier</button>
         <button class="foot-btn" data-print="${z}" ${orders.length?'':'disabled'}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 6V2h8v4M4 12H3a1 1 0 01-1-1V8a1 1 0 011-1h10a1 1 0 011 1v3a1 1 0 01-1 1h-1M4 10h8v4H4z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
@@ -1619,6 +1651,7 @@ function orderHTML(o){
           ${typeTag}
           ${o.carried?`<span class="tag carried">↩ hier</span>`:``}
           ${o.dueToday?`<span class="tag due">📅 prévu aujourd'hui</span>`:``}
+          ${window.BKSYNC?window.BKSYNC.badge(o):``}
           <span class="tag price">${fmt(o.total)}</span>
         </div>
       </div>
@@ -1626,7 +1659,7 @@ function orderHTML(o){
         <button class="icon-btn check ${o.done?'on':''}" data-check="${o.id}" title="Marquer livré">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3 3 7-7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <button class="icon-btn recap" data-recap="${o.id}" title="Envoyer le récap au client" ${sanitizeClient(o.phone)?'':'disabled'}>
+        <button class="icon-btn recap ${o.done?'merci':''}" data-recap="${o.id}" title="${o.done?'Remercier la cliente':'Envoyer le récap au client'}" ${sanitizeClient(o.phone)?'':'disabled'}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 00-8.5 15.3L2 22l4.8-1.5A10 10 0 1012 2zm5.3 14.1c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.3-.7-2.8-1.1-4.5-3.9-4.7-4.1-.1-.2-1-1.4-1-2.6 0-1.2.6-1.8.9-2.1.2-.2.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.3 0 .5l-.4.6c-.2.2-.3.3-.1.6.2.3.8 1.3 1.7 2.1 1.2 1 2.1 1.4 2.4 1.5.2.1.4.1.5-.1l.7-.9c.2-.2.3-.2.6-.1l1.9.9c.3.1.5.2.5.3.1.2.1.6 0 1z"/></svg>
         </button>
         <button class="icon-btn edit" data-edit="${o.id}" title="Modifier la commande">
@@ -1903,6 +1936,7 @@ function bindZoneEvents(){
     const wasAbandoned = o && !o.done;
     if(wasAbandoned) archiveAbandoned(o);
     state.orders=state.orders.filter(o=>o.id!==b.dataset.del);
+    if(window.BKSYNC) window.BKSYNC.onLocalDelete(b.dataset.del);
     saveState(); render(); updateClientsCount(); refreshOpenZone();
     showToast(wasAbandoned ? "Commande abandonnée — coordonnées archivées" : "Commande supprimée");
   });
@@ -1912,6 +1946,7 @@ function bindZoneEvents(){
       o.done=!o.done;
       if(o.done){ o.deliveredAt=new Date().toISOString(); if(!o.credited){ applyToBase(o,+1); statAdd(o,+1); o.credited=true; } removeFromAbandoned(o); }
       else { if(o.credited){ applyToBase(o,-1); statAdd(o,-1); o.credited=false; } }
+      if(window.BKSYNC) window.BKSYNC.onLocalCheck(o);
       saveState(); render(); updateClientsCount(); refreshOpenZone();
       if(document.getElementById('page-cli').style.display!=="none") renderClients();
     }
@@ -1921,8 +1956,10 @@ function bindZoneEvents(){
     if(!o) return;
     const wc=sanitizeClient(o.phone);
     if(!wc){ showToast("Pas de numéro pour ce client"); return; }
-    window.open("https://wa.me/"+wc+"?text="+encodeURIComponent(recapMessage(o)), "_blank");
+    const msg = o.done ? fillTemplate(MESSAGES.merci,{nom:o.name||"chère cliente",code:o.code}) : recapMessage(o);
+    window.open("https://wa.me/"+wc+"?text="+encodeURIComponent(msg), "_blank");
   });
+  document.querySelectorAll('[data-sendphone]').forEach(b=>b.onclick=()=>{ if(window.BKSYNC) window.BKSYNC.envoyerZone(b.dataset.sendphone); else showToast("Synchronisation non configurée (Paramètres)"); });
   document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openEdit(b.dataset.edit));
   document.querySelectorAll('[data-postpone]').forEach(b=>b.onclick=()=>openPostpone(b.dataset.postpone));
   document.querySelectorAll('[data-reactivate]').forEach(b=>b.onclick=()=>reactivateOrder(b.dataset.reactivate));
@@ -2331,13 +2368,16 @@ function setTab(t){
   document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('sel',b.dataset.tab===t));
   document.getElementById('page-liv').style.display = t==='liv'?'':'none';
   document.getElementById('page-cli').style.display = t==='cli'?'':'none';
+  document.getElementById('page-carte').style.display = t==='carte'?'':'none';
   if(t==='cli') renderClients();
+  if(t==='carte' && window.BKSYNC) window.BKSYNC.openCarte();
 }
 function openZonePage(z){
   curZonePage=z;
   document.getElementById('page-liv').style.display='none';
   document.getElementById('page-cli').style.display='none';
   document.getElementById('page-settings').style.display='none';
+  document.getElementById('page-carte').style.display='none';
   document.getElementById('page-zone').style.display='';
   window.scrollTo(0,0);
   renderZonePage(z);
@@ -2446,6 +2486,7 @@ function openSettingsPage(){
   document.getElementById('page-liv').style.display='none';
   document.getElementById('page-cli').style.display='none';
   document.getElementById('page-zone').style.display='none';
+  document.getElementById('page-carte').style.display='none';
   document.getElementById('page-settings').style.display='';
   window.scrollTo(0,0);
   renderSettingsPage();
@@ -2468,6 +2509,7 @@ function renderSettingsPage(){
           <label>Numéro WhatsApp du livreur</label>
           <input type="text" data-zfield="phone" data-zone="${z}" value="${esc(ZONES[z].phone)}" placeholder="+243 8XXXXXXXX">
         </div>
+        <div class="m-field" style="margin-bottom:2px" data-livreurslot="${z}"></div>
         <div class="sz-communes">${n} commune${n>1?'s':''} — réattribution ci-dessous, dans « Communes »</div>
         <button class="foot-btn" data-delzone="${z}" style="margin-top:10px;width:100%;color:var(--danger)">Supprimer cette zone</button>
       </div>
@@ -2523,11 +2565,17 @@ function renderSettingsPage(){
         <textarea data-msgfield="recap" rows="6">${esc(MESSAGES.recap)}</textarea>
         <div class="m-hint">Variables disponibles : {nom} {code} {prix} {livraison} {livreur4}</div>
       </div>
-      <div class="m-field" style="margin-bottom:2px">
+      <div class="m-field">
         <label>Note d'excuse — ajoutée automatiquement si la commande vient d'hier</label>
         <textarea data-msgfield="recapApology" rows="2">${esc(MESSAGES.recapApology)}</textarea>
       </div>
+      <div class="m-field" style="margin-bottom:2px">
+        <label>Message — remerciement après livraison</label>
+        <textarea data-msgfield="merci" rows="5">${esc(MESSAGES.merci)}</textarea>
+        <div class="m-hint">Variables : {nom} {code}. Proposé par le bouton 💬 d'une commande livrée.</div>
+      </div>
     </section>
+    <section class="card" id="syncSettings" style="padding:16px;margin-top:14px"></section>
 
     <section class="card" style="padding:16px;margin-top:14px">
       <h2 style="margin-bottom:4px">Communes</h2>
@@ -2541,6 +2589,7 @@ function renderSettingsPage(){
     </section>`;
 
   document.getElementById('settingsBack').onclick=()=>setTab('liv');
+  if(window.BKSYNC) window.BKSYNC.renderSettings(document.getElementById('syncSettings'));
 
   page.querySelectorAll('[data-zfield]').forEach(inp=>{
     inp.addEventListener('change',()=>{
@@ -2952,5 +3001,318 @@ if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{ navigator.serviceWorker.register('./sw.js').catch(()=>{}); });
 }
 </script>
+
+<!-- ==================================================================
+     BK SYNC — livreurs connectés (ajout, ne modifie pas le reste)
+     Envoi des listes vers l'appli BK Livreur, retour temps réel des
+     livraisons, carte des livreurs, alertes de silence.
+     Se charge APRÈS le script principal ; sans internet au démarrage,
+     l'application fonctionne exactement comme avant.
+     ================================================================== -->
+<script type="module">
+const CFG_KEY   = "bkpc_sync_cfg_v1";     // config Firebase (collée dans Paramètres)
+const SENT_KEY  = "bkpc_sync_sent_v1";    // commandes déjà envoyées {id:{livreurId,ts}}
+const SILENCE_MIN = 10;                    // alerte si aucune position depuis 10 min en tournée
+const FB = "https://www.gstatic.com/firebasejs/10.14.1/";
+
+let fb=null, auth=null, db=null, user=null, isAdmin=false;
+let livreurs={};            // uid -> doc
+let unsubs=[];
+let sent=loadJSON(SENT_KEY,{});
+let cfg=loadJSON(CFG_KEY,null);
+let map=null, markers={}, traces={}, deliveredLayer=null, unsubPositions={};
+let leafletReady=null;
+
+function loadJSON(k,def){ try{ const r=localStorage.getItem(k); return r?JSON.parse(r):def; }catch(e){ return def; } }
+function saveJSON(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
+const $=id=>document.getElementById(id);
+const todayISO=()=>localISO(new Date());
+function daysAgoISO(n){ const d=new Date(); d.setDate(d.getDate()-n); return localISO(d); }
+function heure(ts){ return ts?new Date(ts).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}):''; }
+
+/* ---------- Barre d'état ---------- */
+function setBar(txt, cls){ const b=$('syncBar'); if(!b) return; b.className='sync-bar show '+(cls||''); $('syncBarTxt').textContent=txt; }
+
+/* ---------- Son ---------- */
+function ding(){
+  try{
+    const ctx=new (window.AudioContext||window.webkitAudioContext)();
+    [880,1175].forEach((f,i)=>{ const o=ctx.createOscillator(), g=ctx.createGain(); o.frequency.value=f; o.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0.0001,ctx.currentTime+i*0.16); g.gain.exponentialRampToValueAtTime(0.25,ctx.currentTime+i*0.16+0.02); g.gain.exponentialRampToValueAtTime(0.0001,ctx.currentTime+i*0.16+0.3);
+      o.start(ctx.currentTime+i*0.16); o.stop(ctx.currentTime+i*0.16+0.32); });
+  }catch(e){}
+  if(navigator.vibrate) navigator.vibrate([80,40,80]);
+}
+
+/* ---------- Chargement Firebase (tolérant au hors-ligne) ---------- */
+async function loadFirebase(){
+  if(fb) return fb;
+  const [app,au,fs]=await Promise.all([import(FB+"firebase-app.js"),import(FB+"firebase-auth.js"),import(FB+"firebase-firestore.js")]);
+  fb={app,au,fs};
+  return fb;
+}
+async function connect(){
+  if(!cfg||!cfg.apiKey){ setBar("Livreurs connectés : non configuré — Paramètres ⚙","off"); return false; }
+  try{
+    await loadFirebase();
+    const app=fb.app.getApps().length?fb.app.getApp():fb.app.initializeApp(cfg);
+    auth=fb.au.getAuth(app);
+    db=fb.fs.initializeFirestore(app,{ localCache: fb.fs.persistentLocalCache({tabManager: fb.fs.persistentSingleTabManager()}) });
+    fb.au.onAuthStateChanged(auth, async u=>{
+      user=u; stopListeners();
+      if(!u){ setBar("Livreurs connectés : connexion admin requise — Paramètres ⚙","off"); return; }
+      try{ const a=await fb.fs.getDoc(fb.fs.doc(db,'admins',u.uid)); isAdmin=a.exists(); }catch(e){ isAdmin=false; }
+      if(!isAdmin){ setBar("Ce compte n'est pas administrateur (voir INSTALLATION.md étape 4)","err"); return; }
+      setBar("Livreurs connectés · synchronisation active","");
+      startListeners();
+    });
+    return true;
+  }catch(e){
+    console.warn("BK Sync : Firebase indisponible",e);
+    setBar(navigator.onLine?"Livreurs connectés : erreur ("+(e.code||e.message)+")":"Livreurs connectés : hors ligne — reprise automatique","err");
+    return false;
+  }
+}
+window.addEventListener('online',()=>{ if(!fb) connect(); });
+
+/* ---------- Écouteurs temps réel ---------- */
+function stopListeners(){ unsubs.forEach(u=>{try{u()}catch(e){}}); unsubs=[]; Object.values(unsubPositions).forEach(u=>{try{u()}catch(e){}}); unsubPositions={}; }
+function startListeners(){
+  const {collection,query,where,onSnapshot}=fb.fs;
+  // Livreurs (position, état de tournée)
+  unsubs.push(onSnapshot(collection(db,'livreurs'), snap=>{
+    livreurs={}; snap.forEach(d=>livreurs[d.id]={id:d.id,...d.data()});
+    majCarte(); verifierSilence(); majCompteurCarte();
+    const slot=document.querySelector('[data-livreurslot]'); if(slot) renderLivreurSelects();
+  }, err=>setBar("Lecture livreurs refusée : "+err.code,"err")));
+  // Commandes des 7 derniers jours : retour des statuts
+  unsubs.push(onSnapshot(query(collection(db,'commandes'), where('dateListe','>=',daysAgoISO(7))), snap=>{
+    let changed=false, newlyDelivered=[];
+    snap.docChanges().forEach(ch=>{
+      if(ch.type==='removed') return;
+      const r={id:ch.doc.id,...ch.doc.data()};
+      const o=state.orders.find(x=>x.id===r.id);
+      if(!o) return;
+      const prev=o.remote||{};
+      o.remote={statut:r.statut, livreeA:r.livreeA||null, montant:r.montantEncaisse??null, motif:r.motif||null, absentA:r.absentA||null, reporteeAu:r.reporteeAu||null, pos:r.positionLivraison||null, livreurId:r.livreurId||null, tentatives:r.tentatives||0};
+      if(r.statut==='livree' && !o.done){
+        o.done=true; o.deliveredAt=r.livreeA?new Date(r.livreeA).toISOString():new Date().toISOString();
+        if(r.montantEncaisse!=null && Math.abs(r.montantEncaisse-o.total)>0.01){ o.totalPrevu=o.total; o.total=r.montantEncaisse; }
+        if(!o.credited){ applyToBase(o,+1); statAdd(o,+1); o.credited=true; } removeFromAbandoned(o);
+        newlyDelivered.push(o); changed=true;
+      }
+      if(r.statut==='reportee' && r.reporteeAu && !o.postponed && !o.done){
+        o.postponed=r.reporteeAu; o.postponeNote=(r.motif?('Livreur : '+r.motif):'Reporté par le livreur'); o.dueToday=false; changed=true;
+        if(prev.statut!=='reportee') showToast("📅 "+o.code+" reportée par le livreur au "+r.reporteeAu.split('-').reverse().join('/'));
+      }
+      if(r.statut==='client_absent' && prev.statut!=='client_absent' && !ch.doc.metadata.hasPendingWrites){
+        showToast("⏳ "+o.code+" — client absent ("+(r.motif||'')+")"); changed=true;
+      }
+      if(prev.statut!==r.statut) changed=true;
+    });
+    if(changed){ saveState(); render(); updateClientsCount(); refreshOpenZone(); if($('page-cli').style.display!=='none') renderClients(); }
+    newlyDelivered.forEach(o=>{
+      ding(); showToast("✅ "+o.code+" livrée par le livreur — "+(o.name||''));
+      const el=document.querySelector('.order[data-id="'+o.id+'"]'); if(el) el.classList.add('just-delivered');
+      if(window.Notification && Notification.permission==='granted'){ try{ new Notification("Livraison effectuée — "+o.code,{body:(o.name||'')+" · "+fmt(o.total)+" encaissé", icon:"./icon-192.png"}); }catch(e){} }
+    });
+    if(newlyDelivered.length && map) chargerLivraisonsDuJour();
+  }, err=>setBar("Lecture commandes refusée : "+err.code,"err")));
+}
+
+/* ---------- Envoi d'une zone au téléphone ---------- */
+async function envoyerZone(z){
+  if(!db||!user||!isAdmin){ showToast("Connecte le compte admin dans Paramètres ⚙"); return; }
+  const livreurId=ZONES[z].livreurId;
+  if(!livreurId){ showToast("Choisis le livreur de la zone "+z+" dans Paramètres ⚙"); return; }
+  const orders=activeOrders(z).filter(o=>!o.done);
+  if(!orders.length){ showToast("Rien à envoyer pour la zone "+z); return; }
+  const {doc,writeBatch,serverTimestamp}=fb.fs;
+  const st=$('syncState-'+z); if(st) st.textContent='…';
+  try{
+    const batch=writeBatch(db); const today=todayISO(); let n=0, m=0;
+    orders.forEach(o=>{
+      const ref=doc(db,'commandes',o.id);
+      const base={ code:o.code, zone:o.zone, nom:o.name||'', commune:o.commune||'', adresse:addrText(o)||'', telephone:o.phone||'',
+        qte:o.qty||1, type:o.type||'standard', total:o.total||0, frais:communeFee(o.commune), carried:!!o.carried,
+        livreurId, dateListe:today, envoyeA:Date.now() };
+      const already=sent[o.id];
+      if(!already || already.livreurId!==livreurId || (o.remote&&o.remote.statut==='reportee')){
+        batch.set(ref,{...base, statut:'a_livrer', creeA:serverTimestamp()},{merge:true}); n++;
+      }else{
+        batch.set(ref,base,{merge:true}); m++;   // mise à jour sans toucher au statut du livreur
+      }
+      sent[o.id]={livreurId,ts:Date.now()};
+      o.remote=o.remote||{statut:'a_livrer'}; if(!o.remote.statut||o.remote.statut==='reportee') o.remote.statut='a_livrer';
+    });
+    batch.set(doc(db,'listes',today+'_'+livreurId),{ livreurId, zone:z, date:today, nb:orders.length, codes:orders.map(o=>o.code), envoyeA:Date.now(), par:user.email||'' },{merge:true});
+    await batch.commit();
+    saveJSON(SENT_KEY,sent); saveState(); render(); refreshOpenZone();
+    const liv=livreurs[livreurId]; showToast("📱 "+orders.length+" commande(s) envoyée(s) à "+(liv?liv.nom:'livreur '+z)+(n&&m?" ("+n+" nouvelles, "+m+" mises à jour)":""));
+  }catch(e){ console.error(e); showToast("Envoi impossible : "+(e.code||e.message)); }
+  if(st) st.textContent='';
+}
+async function onLocalDelete(id){
+  if(!db||!sent[id]) return;
+  try{ await fb.fs.updateDoc(fb.fs.doc(db,'commandes',id),{statut:'annulee',annuleeA:Date.now()}); }catch(e){}
+  delete sent[id]; saveJSON(SENT_KEY,sent);
+}
+async function onLocalCheck(o){
+  if(!db||!sent[o.id]) return;
+  try{ await fb.fs.updateDoc(fb.fs.doc(db,'commandes',o.id), o.done?{statut:'livree',livreeA:Date.now(),parBureau:true}:{statut:'a_livrer',livreeA:null,parBureau:false}); }catch(e){}
+}
+
+/* ---------- Badge sur la commande ---------- */
+function badge(o){
+  const r=o.remote; const s=sent[o.id];
+  if(!r && !s) return '';
+  if(r&&r.statut==='livree') return `<span class="tag remote-ok">📱 livrée ${heure(r.livreeA)}${r.montant!=null&&o.totalPrevu!=null?' · '+fmt(r.montant)+' encaissé':''}</span>`;
+  if(r&&r.statut==='client_absent') return `<span class="tag remote-abs">📱 absent ${heure(r.absentA)}${r.tentatives>1?' ×'+r.tentatives:''}${r.motif?' · '+esc(r.motif):''}</span>`;
+  if(r&&r.statut==='reportee') return `<span class="tag remote-pp">📱 reportée par le livreur</span>`;
+  if(r&&r.statut==='annulee') return '';
+  return `<span class="tag remote-sent">📱 sur le téléphone</span>`;
+}
+
+/* ---------- Paramètres ---------- */
+function renderSettings(sec){
+  if(!sec) return;
+  const connected=!!(user&&isAdmin);
+  sec.innerHTML=`
+    <h2 style="margin-bottom:4px">📱 Livreurs connectés</h2>
+    <p class="m-hint" style="margin-bottom:12px">Relie cette application aux téléphones des livreurs (appli BK Livreur). Configuration unique, voir INSTALLATION.md.</p>
+    <div class="m-field">
+      <label>1 · Configuration Firebase (coller le bloc <code>firebaseConfig</code>)</label>
+      <textarea id="sync-cfg" rows="4" placeholder='{ "apiKey": "...", "authDomain": "...", "projectId": "...", "appId": "..." }'>${cfg?esc(JSON.stringify(cfg,null,1)):''}</textarea>
+      <div class="m-hint">Accepte le bloc tel que Firebase l'affiche (avec ou sans <code>const firebaseConfig =</code>).</div>
+    </div>
+    <div class="m-field"><label>2 · Compte administrateur (e-mail)</label><input type="email" id="sync-email" value="${esc((user&&user.email)||'')}" autocomplete="username" placeholder="ton@gmail.com"></div>
+    <div class="m-field"><label>Mot de passe</label><input type="password" id="sync-pass" autocomplete="current-password" placeholder="••••••••"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="wa-btn" id="sync-connect" style="flex:1;justify-content:center">${connected?'✓ Connecté — reconnecter':'Enregistrer & se connecter'}</button>
+      ${connected?`<button class="foot-btn" id="sync-logout" style="flex:0 0 auto">Se déconnecter</button>`:''}
+    </div>
+    <div class="m-hint" id="sync-msg" style="margin-top:8px;min-height:16px">${connected?'Synchronisation active. Choisis le livreur de chaque zone ci-dessus, dans « Zones et livreurs ».':''}</div>
+    <div style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
+      <label style="display:block;font-size:11.5px;font-weight:700;color:var(--ink-faint);text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px">3 · Notifications sur cet appareil</label>
+      <button class="foot-btn" id="sync-notif" style="width:100%">${(window.Notification&&Notification.permission==='granted')?'✓ Notifications activées':'🔔 Activer les notifications de livraison'}</button>
+    </div>`;
+  $('sync-connect').onclick=async()=>{
+    const msg=$('sync-msg'); msg.style.color='var(--ink-faint)';
+    let raw=$('sync-cfg').value.trim();
+    if(!raw){ msg.textContent='Colle d\'abord la configuration Firebase.'; return; }
+    try{
+      raw=raw.replace(/^[^{]*/,'').replace(/[^}]*$/,'');           // garde l'objet {...}
+      const json=raw.replace(/(\w+)\s*:/g,'"$1":').replace(/'/g,'"').replace(/""(\w+)""\s*:/g,'"$1":').replace(/,\s*}/g,'}');
+      cfg=JSON.parse(json);
+      if(!cfg.apiKey||!cfg.projectId) throw new Error('apiKey/projectId manquants');
+      saveJSON(CFG_KEY,cfg);
+    }catch(e){ msg.style.color='var(--danger)'; msg.textContent='Configuration illisible : '+e.message; return; }
+    msg.textContent='Connexion…';
+    if(!db){ const ok=await connect(); if(!ok){ msg.style.color='var(--danger)'; msg.textContent='Firebase inaccessible — vérifie internet et la configuration.'; return; } }
+    const email=$('sync-email').value.trim(), pass=$('sync-pass').value;
+    if(!email||!pass){ msg.textContent='Configuration enregistrée. Entre l\'e-mail et le mot de passe admin.'; return; }
+    try{ await fb.au.signInWithEmailAndPassword(auth,email,pass); msg.textContent='✓ Connecté.'; setTimeout(()=>renderSettingsPage(),400); }
+    catch(e){ msg.style.color='var(--danger)'; msg.textContent='Connexion refusée : '+(e.code||e.message); }
+  };
+  const lo=$('sync-logout'); if(lo) lo.onclick=async()=>{ await fb.au.signOut(auth); renderSettingsPage(); };
+  $('sync-notif').onclick=async()=>{ if(!window.Notification){ showToast('Notifications non supportées ici'); return; } const p=await Notification.requestPermission(); renderSettingsPage(); if(p==='granted') showToast('🔔 Tu seras averti à chaque livraison'); };
+  renderLivreurSelects();
+}
+function renderLivreurSelects(){
+  document.querySelectorAll('[data-livreurslot]').forEach(slot=>{
+    const z=slot.dataset.livreurslot;
+    const opts=Object.values(livreurs).sort((a,b)=>(a.nom||'').localeCompare(b.nom||'','fr'))
+      .map(l=>`<option value="${l.id}" ${ZONES[z].livreurId===l.id?'selected':''}>${esc(l.nom||l.telephone||l.id)}${l.zone?' · zone '+esc(l.zone):''}${l.actif===false?' (inactif)':''}</option>`).join('');
+    slot.innerHTML=`<label>Livreur connecté (appli BK Livreur)</label>
+      <select data-zlivreur="${z}"><option value="">— aucun / pas encore connecté —</option>${opts}</select>`;
+    slot.querySelector('select').onchange=e=>{ ZONES[z].livreurId=e.target.value||null; saveZonesToStorage(); showToast(ZONES[z].livreurId?'Livreur de la zone '+z+' défini':'Zone '+z+' sans livreur connecté'); };
+  });
+}
+
+/* ---------- Carte ---------- */
+function majCompteurCarte(){
+  const c=$('tabCarteCount'); if(!c) return;
+  const n=Object.values(livreurs).filter(l=>l.enTournee).length;
+  c.style.display=n?'':'none'; c.textContent=n;
+}
+async function ensureLeaflet(){
+  if(window.L) return;
+  if(!leafletReady) leafletReady=new Promise((res,rej)=>{ const s=document.createElement('script'); s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; s.onload=res; s.onerror=rej; document.head.appendChild(s); });
+  await leafletReady;
+}
+function livreurColor(l){ const z=(l.zone||'').toUpperCase(); return ZONES[z]?zonePalette(z).base:'#4A4F5C'; }
+async function openCarte(){
+  const page=$('page-carte');
+  if(!page.dataset.built){
+    page.dataset.built='1';
+    page.innerHTML=`<div class="carte-alert" id="carteAlert"></div><div class="carte-head" id="carteHead"></div><div id="carteMap"></div>
+      <p class="m-hint" style="margin-top:10px">Position mise à jour pendant la tournée (toutes les 20 s en mouvement). Clique sur un livreur pour le centrer ; la trace du jour s'affiche en couleur de zone, les livraisons en ✓.</p>`;
+  }
+  if(!user||!isAdmin){ $('carteHead').innerHTML='<div class="empty"><b>Livreurs non connectés</b>Configure la synchronisation dans Paramètres ⚙.</div>'; return; }
+  try{ await ensureLeaflet(); }catch(e){ $('carteHead').innerHTML='<div class="empty"><b>Carte indisponible hors ligne</b>La carte a besoin d\'internet pour charger le fond.</div>'; return; }
+  if(!map){
+    map=L.map('carteMap',{zoomControl:true}).setView([-4.325,15.32],12);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+    deliveredLayer=L.layerGroup().addTo(map);
+  }
+  setTimeout(()=>map.invalidateSize(),50);
+  majCarte(); chargerTraces(); chargerLivraisonsDuJour();
+}
+function majCarte(){
+  const head=$('carteHead'); if(!head) return;
+  const list=Object.values(livreurs).sort((a,b)=>(a.zone||'').localeCompare(b.zone||''));
+  head.innerHTML=list.length?list.map(l=>{
+    const p=l.dernierePosition; const age=p?Math.round((Date.now()-(p.ts||0))/60000):null;
+    const silent=l.enTournee && (age===null||age>=SILENCE_MIN);
+    return `<div class="liv-pill ${silent?'silent':''} ${l.enTournee?'':'off'}" data-liv="${l.id}">
+      <span class="dot" style="background:${livreurColor(l)}"></span><b>${esc(l.nom||'?')}</b>
+      <small>${l.enTournee?(age===null?'en tournée · pas encore de position':(age<1?'à l\'instant':'il y a '+age+' min')+(p&&p.batterie!=null?' · 🔋'+p.batterie+'%':'')):'hors tournée'}</small></div>`;
+  }).join(''):'<div class="m-hint">Aucun livreur enregistré. Crée leurs comptes (INSTALLATION.md étape 5).</div>';
+  head.querySelectorAll('[data-liv]').forEach(el=>el.onclick=()=>{ const l=livreurs[el.dataset.liv]; if(l&&l.dernierePosition&&map) map.setView([l.dernierePosition.lat,l.dernierePosition.lng],15); });
+  if(!map) return;
+  list.forEach(l=>{
+    const p=l.dernierePosition; if(!p) return;
+    const col=livreurColor(l);
+    const icon=L.divIcon({className:'',html:`<div style="width:30px;height:30px;border-radius:50%;background:${col};border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px;opacity:${l.enTournee?1:.45}">${esc((l.zone||'?').slice(0,1))}</div>`,iconSize:[30,30],iconAnchor:[15,15]});
+    const html=`<b>${esc(l.nom||'')}</b> · zone ${esc(l.zone||'')}<br>${l.enTournee?'En tournée depuis '+heure(l.tourneeDebut):'Hors tournée'}<br>Dernière position : ${heure(p.ts)}${p.vitesse!=null?' · '+p.vitesse+' km/h':''}${p.batterie!=null?' · 🔋'+p.batterie+'%':''}`;
+    if(markers[l.id]){ markers[l.id].setLatLng([p.lat,p.lng]).setIcon(icon).setPopupContent(html); }
+    else markers[l.id]=L.marker([p.lat,p.lng],{icon}).addTo(map).bindPopup(html);
+  });
+}
+function chargerTraces(){
+  const {collection,query,where,orderBy,onSnapshot}=fb.fs;
+  const start=new Date(); start.setHours(0,0,0,0);
+  Object.values(livreurs).forEach(l=>{
+    if(unsubPositions[l.id]) return;
+    unsubPositions[l.id]=onSnapshot(query(collection(db,'positions',l.id,'points'),where('ts','>=',start.getTime()),orderBy('ts')), snap=>{
+      const pts=snap.docs.map(d=>d.data()).filter(p=>p.lat&&p.lng).map(p=>[p.lat,p.lng]);
+      if(!map) return;
+      if(traces[l.id]) traces[l.id].setLatLngs(pts);
+      else traces[l.id]=L.polyline(pts,{color:livreurColor(l),weight:4,opacity:.7}).addTo(map);
+    });
+  });
+}
+function chargerLivraisonsDuJour(){
+  if(!map||!deliveredLayer) return;
+  deliveredLayer.clearLayers();
+  state.orders.filter(o=>o.remote&&o.remote.statut==='livree'&&o.remote.pos).forEach(o=>{
+    L.circleMarker([o.remote.pos.lat,o.remote.pos.lng],{radius:7,color:'#fff',weight:2,fillColor:'#1F9D55',fillOpacity:1})
+      .bindPopup(`✓ <b>${esc(o.code)}</b> ${esc(o.name||'')}<br>${heure(o.remote.livreeA)} · ${fmt(o.total)}`).addTo(deliveredLayer);
+  });
+}
+/* ---------- Alerte silence ---------- */
+let alerted={};
+function verifierSilence(){
+  const al=$('carteAlert');
+  const silents=Object.values(livreurs).filter(l=>{ const p=l.dernierePosition; const age=p?(Date.now()-(p.ts||0))/60000:Infinity; return l.enTournee && age>=SILENCE_MIN; });
+  if(al){ al.className='carte-alert'+(silents.length?' show':''); al.textContent=silents.length?'⚠ Sans position depuis plus de '+SILENCE_MIN+' min : '+silents.map(l=>l.nom).join(', ')+' — appelle pour vérifier (batterie, appli fermée, réseau).':''; }
+  silents.forEach(l=>{ const k=l.id+':'+Math.floor(Date.now()/(30*60000)); if(!alerted[k]){ alerted[k]=1; showToast('⚠ '+l.nom+' : aucune position depuis '+SILENCE_MIN+' min'); } });
+}
+setInterval(()=>{ if(Object.keys(livreurs).length){ verifierSilence(); if(map) majCarte(); } },60000);
+
+window.BKSYNC={ envoyerZone, onLocalDelete, onLocalCheck, badge, renderSettings, openCarte };
+connect();
+</script>
+
 </body>
 </html>
