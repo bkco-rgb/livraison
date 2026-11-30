@@ -3062,9 +3062,10 @@ async function connect(){
       user=u; stopListeners();
       if(!u){ setBar("Livreurs connectés : connexion admin requise — Paramètres ⚙","off"); return; }
       try{ const a=await fb.fs.getDoc(fb.fs.doc(db,'admins',u.uid)); isAdmin=a.exists(); }catch(e){ isAdmin=false; }
-      if(!isAdmin){ setBar("Ce compte n'est pas administrateur (voir INSTALLATION.md étape 4)","err"); return; }
+      if(!isAdmin){ setBar("Ce compte n'est pas administrateur (voir INSTALLATION.md étape 4)","err"); const m=$('sync-msg'); if(m){ m.style.color='var(--danger)'; m.textContent="Connecté, mais ce compte n'est pas administrateur : ajoute le document admins/<ton UID> dans Firestore (étape D2)."; } return; }
       setBar("Livreurs connectés · synchronisation active","");
       startListeners();
+      if($('page-settings') && $('page-settings').style.display!=='none') renderSettingsPage();
     });
     return true;
   }catch(e){
@@ -3215,7 +3216,7 @@ function renderSettings(sec){
     if(!db){ const ok=await connect(); if(!ok){ msg.style.color='var(--danger)'; msg.textContent='Firebase inaccessible — vérifie internet et la configuration.'; return; } }
     const email=$('sync-email').value.trim(), pass=$('sync-pass').value;
     if(!email||!pass){ msg.textContent='Configuration enregistrée. Entre l\'e-mail et le mot de passe admin.'; return; }
-    try{ await fb.au.signInWithEmailAndPassword(auth,email,pass); msg.textContent='✓ Connecté.'; setTimeout(()=>renderSettingsPage(),400); }
+    try{ await fb.au.signInWithEmailAndPassword(auth,email,pass); msg.style.color='var(--ok)'; msg.textContent='✓ Connecté — vérification du compte administrateur…'; }
     catch(e){ msg.style.color='var(--danger)'; msg.textContent='Connexion refusée : '+(e.code||e.message); }
   };
   const lo=$('sync-logout'); if(lo) lo.onclick=async()=>{ await fb.au.signOut(auth); renderSettingsPage(); };
