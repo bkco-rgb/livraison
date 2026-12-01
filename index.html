@@ -2899,7 +2899,9 @@ function init(){
     if(state.orders.length===0){ showToast("La liste est déjà vide"); return; }
     const ppAll=state.orders.filter(o=>o.postponed).length;
     if(confirm("Tout effacer et repartir à A1, B1, C1 ?\nCette action supprime TOUTES les commandes, livrées ou non"+(ppAll?", Y COMPRIS "+ppAll+" reportée(s) 📅":"")+".\n\nℹ La base clients livrés est CONSERVÉE.")){
+      const videes=state.orders.filter(o=>!o.done).map(o=>o.id);
       state.orders=[]; saveState(); render(); showToast("Listes vidées — base clients conservée");
+      if(window.BKSYNC) window.BKSYNC.onLocalClear(videes);
     }
   });
 
@@ -3122,36 +3124,59 @@ function startListeners(){
 }
 
 /* ---------- Envoi d'une zone au téléphone ---------- */
+// Instantané : l'écriture passe par le cache local Firestore et part en arrière-plan
+// (immédiatement avec réseau, dès son retour sinon). Le nettoyage des anciennes
+// commandes se fait ensuite, sans bloquer.
 async function envoyerZone(z){
   if(!db||!user||!isAdmin){ showToast("Connecte le compte admin dans Paramètres ⚙"); return; }
   const livreurId=ZONES[z].livreurId;
   if(!livreurId){ showToast("Choisis le livreur de la zone "+z+" dans Paramètres ⚙"); return; }
   const orders=activeOrders(z).filter(o=>!o.done);
   if(!orders.length){ showToast("Rien à envoyer pour la zone "+z); return; }
-  const {doc,writeBatch,serverTimestamp}=fb.fs;
-  const st=$('syncState-'+z); if(st) st.textContent='…';
+  const {doc,writeBatch,serverTimestamp,collection,query,where,getDocs}=fb.fs;
+  const today=todayISO(); let n=0, m=0;
+  const batch=writeBatch(db);
+  orders.forEach(o=>{
+    const ref=doc(db,'commandes',o.id);
+    const base={ code:o.code, zone:o.zone, nom:o.name||'', commune:o.commune||'', adresse:addrText(o)||'', telephone:o.phone||'',
+      qte:o.qty||1, type:o.type||'standard', total:o.total||0, frais:communeFee(o.commune), carried:!!o.carried,
+      livreurId, dateListe:today, envoyeA:Date.now() };
+    const already=sent[o.id];
+    if(!already || already.livreurId!==livreurId || (o.remote&&o.remote.statut==='reportee')){
+      batch.set(ref,{...base, statut:'a_livrer', creeA:serverTimestamp()},{merge:true}); n++;
+    }else{
+      batch.set(ref,base,{merge:true}); m++;
+    }
+    sent[o.id]={livreurId,ts:Date.now()};
+    o.remote=o.remote||{statut:'a_livrer'}; if(!o.remote.statut||o.remote.statut==='reportee') o.remote.statut='a_livrer';
+  });
+  batch.set(doc(db,'listes',today+'_'+livreurId),{ livreurId, zone:z, date:today, nb:orders.length, codes:orders.map(o=>o.code), envoyeA:Date.now(), par:user.email||'' },{merge:true});
+
+  // 1) Réponse immédiate
+  saveJSON(SENT_KEY,sent); saveState(); render(); refreshOpenZone();
+  const liv=livreurs[livreurId];
+  showToast("📱 "+orders.length+" commande(s) → "+(liv?liv.nom:'livreur '+z)+(navigator.onLine?"":" (partiront au retour du réseau)"));
+  const st=()=>$('syncState-'+z);
+  if(st()) st().textContent='⟳';
+
+  // 2) Envoi en arrière-plan
+  batch.commit().then(()=>{ if(st()) st().textContent='✓'; setTimeout(()=>{ if(st()&&st().textContent==='✓') st().textContent=''; },4000); })
+    .catch(e=>{ console.error(e); if(st()) st().textContent='!'; showToast("Envoi refusé : "+(e.code||e.message)); });
+
+  // 3) Nettoyage : tout ce qui est encore « à livrer » chez ce livreur mais n'est plus dans la liste
   try{
-    const batch=writeBatch(db); const today=todayISO(); let n=0, m=0;
-    orders.forEach(o=>{
-      const ref=doc(db,'commandes',o.id);
-      const base={ code:o.code, zone:o.zone, nom:o.name||'', commune:o.commune||'', adresse:addrText(o)||'', telephone:o.phone||'',
-        qte:o.qty||1, type:o.type||'standard', total:o.total||0, frais:communeFee(o.commune), carried:!!o.carried,
-        livreurId, dateListe:today, envoyeA:Date.now() };
-      const already=sent[o.id];
-      if(!already || already.livreurId!==livreurId || (o.remote&&o.remote.statut==='reportee')){
-        batch.set(ref,{...base, statut:'a_livrer', creeA:serverTimestamp()},{merge:true}); n++;
-      }else{
-        batch.set(ref,base,{merge:true}); m++;   // mise à jour sans toucher au statut du livreur
-      }
-      sent[o.id]={livreurId,ts:Date.now()};
-      o.remote=o.remote||{statut:'a_livrer'}; if(!o.remote.statut||o.remote.statut==='reportee') o.remote.statut='a_livrer';
-    });
-    batch.set(doc(db,'listes',today+'_'+livreurId),{ livreurId, zone:z, date:today, nb:orders.length, codes:orders.map(o=>o.code), envoyeA:Date.now(), par:user.email||'' },{merge:true});
-    await batch.commit();
-    saveJSON(SENT_KEY,sent); saveState(); render(); refreshOpenZone();
-    const liv=livreurs[livreurId]; showToast("📱 "+orders.length+" commande(s) envoyée(s) à "+(liv?liv.nom:'livreur '+z)+(n&&m?" ("+n+" nouvelles, "+m+" mises à jour)":""));
-  }catch(e){ console.error(e); showToast("Envoi impossible : "+(e.code||e.message)); }
-  if(st) st.textContent='';
+    const ids=new Set(orders.map(o=>o.id));
+    const stale=await getDocs(query(collection(db,'commandes'),where('livreurId','==',livreurId),where('statut','in',['a_livrer','client_absent'])));
+    const b2=writeBatch(db); let k=0;
+    stale.forEach(d=>{ if(!ids.has(d.id)){ b2.update(d.ref,{statut:'annulee',annuleeA:Date.now(),motifAnnulation:'retirée de la liste'}); delete sent[d.id]; k++; } });
+    if(k){ b2.commit().catch(()=>{}); saveJSON(SENT_KEY,sent); console.info('BK Sync : '+k+' ancienne(s) retirée(s) du téléphone'); }
+  }catch(e){ /* hors ligne : le nettoyage se fera au prochain envoi */ }
+}
+async function onLocalClear(ids){
+  if(!db) return;
+  const {doc,writeBatch}=fb.fs; const batch=writeBatch(db); let n=0;
+  ids.forEach(id=>{ if(sent[id]){ batch.update(doc(db,'commandes',id),{statut:'annulee',annuleeA:Date.now(),motifAnnulation:'liste vidée'}); delete sent[id]; n++; } });
+  if(n){ try{ await batch.commit(); }catch(e){} saveJSON(SENT_KEY,sent); }
 }
 async function onLocalDelete(id){
   if(!db||!sent[id]) return;
@@ -3315,7 +3340,7 @@ function verifierSilence(){
 }
 setInterval(()=>{ if(Object.keys(livreurs).length){ verifierSilence(); if(map) majCarte(); } },60000);
 
-window.BKSYNC={ envoyerZone, onLocalDelete, onLocalCheck, badge, renderSettings, openCarte };
+window.BKSYNC={ envoyerZone, onLocalDelete, onLocalClear, onLocalCheck, badge, renderSettings, openCarte };
 connect();
 </script>
 
